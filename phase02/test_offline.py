@@ -3,9 +3,10 @@
 import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cases import scripted
+from fixture import entry_boundary
 from matrix import CANARY, DPI_VALUES, EXPECTED_STATES, REPEATS, TYPE_TEXT
 from native_matrix import Refused, Unsafe, verify_pointer
 from runner_gate import Blocked, require_hosted
@@ -16,6 +17,27 @@ POINTS = {"single": (10, 10), "double": (30, 10), "select_start": (15, 20), "sel
 
 
 class OfflineTests(unittest.TestCase):
+    def test_selection_queries_entry_character_box_instead_of_grid(self):
+        class Entry:
+            tk = Mock()
+            index = Mock(return_value=6)
+
+            def __str__(self):
+                return ".fixture.entry"
+
+            def bbox(self, _index):
+                raise AssertionError("grid bbox must not be used for a character")
+
+        entry = Entry()
+        entry.tk.call.return_value = (61, 2, 10, 18)
+        entry.tk.splitlist.return_value = (61, 2, 10, 18)
+        self.assertEqual(entry_boundary(entry, 6), (62, 11))
+        entry.tk.call.assert_called_once_with(".fixture.entry", "bbox", 6)
+        entry.index.assert_called_once_with("@62")
+        entry.index.return_value = 7
+        with self.assertRaisesRegex(RuntimeError, "boundary cannot be verified"):
+            entry_boundary(entry, 6)
+
     def test_production_entry_gate_refuses_nonrunner(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(Blocked):
             require_hosted()

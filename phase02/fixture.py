@@ -23,6 +23,18 @@ HOOK_KEYBOARD = 13
 HOOK_MOUSE = 14
 
 
+def entry_boundary(entry, index):
+    # Python's Entry.bbox is the grid geometry alias, not Tk's entry bbox.
+    values = entry.tk.splitlist(entry.tk.call(str(entry), "bbox", index))
+    if len(values) != 4:
+        raise RuntimeError("The fixture entry character geometry is unavailable.")
+    x, y, width, height = map(int, values)
+    position = x + 1
+    if width < 2 or height < 2 or entry.index(f"@{position}") != index:
+        raise RuntimeError("The fixture entry character boundary cannot be verified.")
+    return position, y + height // 2
+
+
 class KeyHookData(ct.Structure):
     _fields_ = [("vk", w.DWORD), ("scan", w.DWORD), ("flags", w.DWORD),
                 ("time", w.DWORD), ("extra", ct.c_size_t)]
@@ -188,10 +200,7 @@ class Fixture:
         self.targets["marker"] = self.win.point(self.canvas.winfo_id(), 528, 25)
         if self.case == "select_text":
             for name, index in (("select_start", 6), ("select_end", 11)):
-                x, y, width, height = self.entry.bbox(index)
-                if width < 2 or height < 2:
-                    raise RuntimeError("The fixture entry geometry is unavailable.")
-                self.targets[name] = self.win.point(self.entry.winfo_id(), x + 1, y + height // 2)
+                self.targets[name] = self.win.point(self.entry.winfo_id(), *entry_boundary(self.entry, index))
 
     def state(self):
         selection = None
