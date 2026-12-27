@@ -1,0 +1,76 @@
+name: Freefall Phase 02 native fixture
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: Permit deterministic input into the disposable runner's fixture only
+        required: true
+        type: choice
+        options:
+          - fixture-only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freefall-phase02-single-hosted
+  cancel-in-progress: false
+
+jobs:
+  native:
+    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/phase02-hosted' && github.run_attempt == '1' }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      FREEFALL_PHASE02_APPROVAL: ${{ inputs.authorization }}
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: '1'
+      FREEFALL_PIN: a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out only the approved harness branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read pinned official source without running upstream workflows
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff
+          path: upstream
+          persist-credentials: false
+      - name: Use the upstream Python version
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build Windows client and fixture from locked source
+        id: build
+        timeout-minutes: 23
+        working-directory: upstream
+        run: |
+          if ((git rev-parse HEAD) -ne $env:FREEFALL_PIN) { throw 'Unexpected upstream source revision' }
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc --toolchain 1.98.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup run 1.98.1 cargo fetch --locked --manifest-path clients/Cargo.toml --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup run 1.98.1 cargo build --offline --locked --manifest-path clients/Cargo.toml --target x86_64-pc-windows-msvc -p freefall-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup run 1.98.1 cargo test --offline --locked --manifest-path clients/Cargo.toml --target x86_64-pc-windows-msvc -p freefall-windows --test e2e_windows --no-run
+          exit $LASTEXITCODE
+      - name: Official private Windows fixture tests
+        id: upstream-fixture
+        if: ${{ success() && steps.build.outcome == 'success' }}
+        timeout-minutes: 7
+        run: python -B phase02/run_upstream.py upstream
+      - name: Observe real runner DPI and run available native gesture trials
+        if: ${{ success() && steps.upstream-fixture.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          $env:PYTHONPATH = (Resolve-Path upstream/src).Path
+          python -B phase02/native_matrix.py
+          exit $LASTEXITCODE
