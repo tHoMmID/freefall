@@ -9,6 +9,7 @@ on:
         type: choice
         options:
           - fixture-only
+          - phase03-fixture-only
 
 permissions:
   contents: read
@@ -45,9 +46,10 @@ jobs:
       - name: Use the upstream Python version
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: '3.12'
+          python-version: ${{ inputs.authorization == 'phase03-fixture-only' && '3.13' || '3.12' }}
       - name: Build Windows client and fixture from locked source
         id: build
+        if: ${{ inputs.authorization == 'fixture-only' }}
         timeout-minutes: 23
         working-directory: upstream
         run: |
@@ -64,13 +66,23 @@ jobs:
           exit $LASTEXITCODE
       - name: Official private Windows fixture tests
         id: upstream-fixture
-        if: ${{ success() && steps.build.outcome == 'success' }}
+        if: ${{ success() && inputs.authorization == 'fixture-only' && steps.build.outcome == 'success' }}
         timeout-minutes: 7
         run: python -B phase02/run_upstream.py upstream
       - name: Observe real runner DPI and run available native gesture trials
-        if: ${{ success() && steps.upstream-fixture.outcome == 'success' }}
+        if: ${{ success() && inputs.authorization == 'fixture-only' && steps.upstream-fixture.outcome == 'success' }}
         timeout-minutes: 8
         run: |
           $env:PYTHONPATH = (Resolve-Path upstream/src).Path
           python -B phase02/native_matrix.py
+          exit $LASTEXITCODE
+      - name: Real Freefall session with the synthetic editing fixture
+        if: ${{ inputs.authorization == 'phase03-fixture-only' }}
+        timeout-minutes: 33
+        env:
+          FREEFALL_PHASE02_APPROVAL: fixture-only
+          FREEFALL_PHASE03_APPROVAL: ${{ inputs.authorization }}
+        run: |
+          $env:PYTHONPATH = (Resolve-Path phase02).Path
+          python -B phase03/run.py upstream
           exit $LASTEXITCODE
