@@ -47,12 +47,20 @@ def marker(frame, bounds):
               (158, 208), (215, 208), (226, 208), (252, 208))
     mapped = fixture_points(frame, bounds, *pixels)
     if mapped is None:
+        print(f"PHASE03 image seq={frame.seq} mapping=unavailable client={bounds} region={frame.meta.get('region')}",
+              file=sys.stderr, flush=True)
         return "unknown"
     with Image.open(BytesIO(frame.jpeg)) as image:
         if image.size != (frame.width, frame.height):
+            print(f"PHASE03 image seq={frame.seq} mapping=size_mismatch jpeg={image.size} "
+                  f"frame={(frame.width, frame.height)}", file=sys.stderr, flush=True)
             return "unknown"
         rgb = image.convert("RGB")
         sample = dict(zip(pixels, map(rgb.getpixel, mapped), strict=True))
+    print(f"PHASE03 image seq={frame.seq} mapping=ok display={frame.meta.get('display')} "
+          f"scale={frame.meta.get('scale')} capture={frame.meta.get('captured')} "
+          f"client={bounds} region={frame.meta.get('region')} jpeg={(frame.width, frame.height)} "
+          f"mapped={mapped} rgb={tuple(sample.values())}", file=sys.stderr, flush=True)
     r, g, b = sample[(46, 68)]
 
     def clip_at(x, y):
