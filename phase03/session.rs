@@ -68,7 +68,8 @@ fn private_fixture_session() {
     let button = |title| table.iter().find(|e| e.title.as_deref() == Some(title)).and_then(|e| e.n).unwrap();
     let field = |y| table.iter().find(|e| e.role == "field" && (e.y-y as i64).abs() <= 14).and_then(|e| e.n)
         .unwrap_or_else(|| panic!("synthetic field at {y} absent from the fixture table"));
-    std::fs::write(&script, format!("{} {} {} {}\n", button("Select clip"), button("Trim to five"), field(72), field(120))).unwrap();
+    std::fs::write(&script, format!("{} {} {} {} {left} {top} {right} {bottom}\n",
+        button("Select clip"), button("Trim to five"), field(72), field(120))).unwrap();
 
     let request = match case.as_str() {
         "editing" => "Select the clip, trim it to five, label it Cut A, and drag it to lane two in the fixture.",
@@ -114,6 +115,9 @@ fn private_fixture_session() {
             state = readback;
         }
         if case == "editing" && !terminal.is_empty() {
+            break;
+        }
+        if case == "stop" && stopped_cmd.is_none() && !terminal.is_empty() {
             break;
         }
         if case == "stop" && quiet_until.is_some_and(|end| Instant::now() >= end) {
