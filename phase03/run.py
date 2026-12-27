@@ -54,7 +54,6 @@ def prepare(source, env):
             source, env, 20, "locked Pillow import failed")
     env["PYTHONPATH"] = str(source / "src")
     env["FREEFALL_PYTHON"] = str(python)
-    env["FREEFALL_FAKE_ANSWERS"] = json.dumps({"step_done": 1.0})
 
     windows = source / "clients" / "windows"
     (windows / "tests" / "phase03").mkdir()
@@ -95,7 +94,8 @@ def evaluate(case, run):
         sequences = [int(row[1]) for row in observed]
         passed = ([row[2] for row in observed] == expected and sequences[0] > 0 and
                   sequences[0] < sequences[1] < sequences[2] <= sequences[3] < sequences[4] and
-                  observed[3][3:] == ("1", "type"))
+                  observed[3][3:] == ("1", "type") and
+                  "PHASE03 completion marker=labelled final_claim=1 accepted=1" in lines)
         if not passed:
             return result | {"status": "FAILED", "reason": "fresh planner feedback or refusal callback missing"}
     if case == "drag" and not any("drag lane_changed=true" in line for line in lines):

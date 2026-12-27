@@ -9,6 +9,7 @@ import sys
 
 from PIL import Image
 
+from freefall.decide.fake import FakeDecider
 from freefall.providers.fake import FakeProvider
 
 
@@ -35,6 +36,21 @@ def marker(frame):
 
 
 stream_original = FakeProvider.stream
+decide_original = FakeDecider.decide
+
+
+async def decide(self, questions, *, text="", images=(), state=None):
+    answers = await decide_original(self, questions, text=text, images=images, state=state)
+    for answer in answers:
+        if answer.name == "step_done":
+            # The early check also asks step_done after each action. Only
+            # accept the scripted final claim when its own frame shows the label.
+            final_claim = "\nExpected effect: fixture edited" in text
+            observed = marker(images[-1]) if images else "absent"
+            answer.probability = float(final_claim and observed == "labelled")
+            print(f"PHASE03 completion marker={observed} final_claim={int(final_claim)} "
+                  f"accepted={int(answer.probability)}", file=sys.stderr, flush=True)
+    return answers
 
 
 async def scripted(self, messages, *, images=(), tools=(), max_tokens=800):
@@ -46,7 +62,7 @@ async def scripted(self, messages, *, images=(), tools=(), max_tokens=800):
     observed = marker(latest) if latest else "absent"
     sequence = latest.seq if latest else 0
     feedback = "\n".join(message.content for message in messages)
-    refused = bool(re.search(r"read.only|element_read_only", feedback, re.IGNORECASE))
+    refused = bool(re.search(r"read.only|field cannot be written to", feedback, re.IGNORECASE))
     reply = 'say "Fixture evidence unavailable"\n'
     if scenario == "editing":
         steps = (
@@ -77,4 +93,5 @@ async def scripted(self, messages, *, images=(), tools=(), max_tokens=800):
 if __name__ == "__main__":
     sys.addaudithook(loopback_only)
     FakeProvider.stream = scripted
+    FakeDecider.decide = decide
     runpy.run_path(str(Path(__file__).with_name("fake_brain_upstream.py")), run_name="__main__")
