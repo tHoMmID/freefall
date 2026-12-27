@@ -1,8 +1,9 @@
 //! Runs inside the upstream Windows e2e test crate, reusing its real backends.
 use super::*;
 
-const INITIAL: &str = r#"state selection=0 trim=0 length=8 lane=1 label="Label: " locked="Locked original""#;
-const EDITED: &str = r#"state selection=1 trim=1 length=5 lane=1 label="Label: Cut A" locked="Locked original""#;
+const INITIAL: &str = r#"state selection=0 trim=0 length=8 lane=1 rect=150,194,260,222 label="Label: " locked="Locked original""#;
+const TRIMMED_AND_LABELLED: &str = r#"state selection=1 trim=1 length=5 lane=1 rect=150,194,220,222 label="Label: Cut A" locked="Locked original""#;
+const FINISHED: &str = r#"state selection=1 trim=1 length=5 lane=2 rect=358,234,428,262 label="Label: Cut A" locked="Locked original""#;
 
 fn escape_twice(hwnd: isize) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -70,8 +71,7 @@ fn private_fixture_session() {
     std::fs::write(&script, format!("{} {} {} {}\n", button("Select clip"), button("Trim to five"), field(72), field(120))).unwrap();
 
     let request = match case.as_str() {
-        "editing" => "Select the clip, trim it to five, and label it Cut A in the fixture.",
-        "drag" => "Select the clip and drag it to the second lane in the fixture.",
+        "editing" => "Select the clip, trim it to five, label it Cut A, and drag it to lane two in the fixture.",
         "stop" => "Wait, then select the clip in the fixture.",
         _ => panic!("unknown case"),
     };
@@ -82,7 +82,7 @@ fn private_fixture_session() {
     let mut terminal = String::new();
     let mut stopped_cmd = None;
     let mut quiet_until = None;
-    let mut drag_wires = 0;
+    let mut drag_ids = Vec::new();
     let mut canary_wires = 0;
     while Instant::now() < deadline {
         c.poll_user().unwrap();
@@ -90,7 +90,9 @@ fn private_fixture_session() {
         if let Some(BrainEvent::Commands(batch)) = &event {
             for command in &batch.cmds {
                 assert_ne!(command.mode, Some(Mode::Drive));
-                drag_wires += usize::from(command.line.starts_with("drag "));
+                if command.line.starts_with("drag ") {
+                    drag_ids.push(command.cmd_id.clone());
+                }
                 canary_wires += usize::from(case == "stop" && command.line.starts_with("click "));
                 if case == "stop" && command.line == "wait 4500" && stopped_cmd.is_none() {
                     if !escape_twice(hwnd) {
@@ -111,10 +113,7 @@ fn private_fixture_session() {
             println!("PHASE03 readback {readback}");
             state = readback;
         }
-        if case == "editing" && terminal == "done" && state == EDITED {
-            break;
-        }
-        if case == "drag" && !terminal.is_empty() && state.contains("selection=1 ") {
+        if case == "editing" && !terminal.is_empty() {
             break;
         }
         if case == "stop" && quiet_until.is_some_and(|end| Instant::now() >= end) {
@@ -125,7 +124,7 @@ fn private_fixture_session() {
             last_capture = Instant::now();
         }
     }
-    println!("PHASE03 final case={case} terminal={terminal} stopped={} drag_wires={drag_wires} canary_wires={canary_wires} {state}", c.stopped());
+    println!("PHASE03 final case={case} terminal={terminal} stopped={} drag_wires={} canary_wires={canary_wires} {state}", c.stopped(), drag_ids.len());
     assert!(frames.borrow().iter().all(|(owner, _, _)| *owner == Some(target)));
     match case.as_str() {
         "editing" => {
@@ -135,13 +134,14 @@ fn private_fixture_session() {
                 .is_some_and(|why| why.contains("read-only"))).count();
             println!("PHASE03 editing ax_press={} ax_value={} read_only_refusals={refused}", via("ax-press"), via("ax-value"));
             assert_eq!((via("ax-press"), via("ax-value"), refused), (2, 1, 1));
-            assert_eq!(state, EDITED);
-            assert_eq!(terminal, "done");
-        }
-        "drag" => {
-            assert!(state.contains("selection=1 "));
-            assert!(state.contains("trim=0 length=8 "));
-            println!("PHASE03 drag lane_changed={} command_dispatched={}", state.contains("lane=2 "), drag_wires > 0);
+            match terminal.as_str() {
+                "done" => assert_eq!(state, FINISHED, "done requires exact drag and trim geometry"),
+                "stopped" => assert_eq!(state, TRIMMED_AND_LABELLED, "a refused drag must leave the clip in place"),
+                _ => panic!("editing returned no terminal outcome"),
+            }
+            let acknowledged = c.results.iter().find(|r| drag_ids.contains(&r.cmd_id));
+            println!("PHASE03 drag lane_changed={} command_dispatched={} acknowledged={:?}",
+                state == FINISHED, !drag_ids.is_empty(), acknowledged.map(|r| r.ok));
         }
         "stop" => {
             let id = stopped_cmd.expect("the real client received no pending wait");

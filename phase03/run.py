@@ -12,7 +12,7 @@ from runner_gate import Blocked, interactive_desktop
 
 
 PIN = "a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff"
-CASES = ("editing", "drag", "stop")
+CASES = ("editing", "stop")
 HERE = Path(__file__).resolve().parent
 
 
@@ -54,6 +54,9 @@ def prepare(source, env):
             source, env, 20, "locked Pillow import failed")
     env["PYTHONPATH"] = str(source / "src")
     env["FREEFALL_PYTHON"] = str(python)
+    regression_env = env | {"PYTHONPATH": os.pathsep.join((env["PYTHONPATH"], str(HERE.parent / "phase02")))}
+    require([str(python), "-B", str(HERE / "test_correction.py")], source, regression_env, 30,
+            "synthetic completion regression failed")
 
     windows = source / "clients" / "windows"
     (windows / "tests" / "phase03").mkdir()
@@ -90,21 +93,26 @@ def evaluate(case, run):
         return result | {"status": "FAILED", "reason": "session test produced no completion evidence"}
     observed = re.findall(r"turn=(\d+) seq=(\d+) marker=(\w+) refusal=(\d) emitted=(\w+)", "\n".join(lines))
     if case == "editing":
-        expected = ["initial", "selected", "trimmed", "trimmed", "labelled"]
+        expected = [("initial", "press"), ("selected", "press"), ("trimmed", "type"),
+                    ("trimmed", "type"), ("labelled", "drag")]
         sequences = [int(row[1]) for row in observed]
-        passed = ([row[2] for row in observed] == expected and sequences[0] > 0 and
+        passed = ([(row[2], row[4]) for row in observed[:5]] == expected and sequences[0] > 0 and
                   sequences[0] < sequences[1] < sequences[2] <= sequences[3] < sequences[4] and
-                  observed[3][3:] == ("1", "type") and
-                  "PHASE03 completion marker=labelled final_claim=1 accepted=1" in lines)
+                  observed[3][3:] == ("1", "type"))
         if not passed:
             return result | {"status": "FAILED", "reason": "fresh planner feedback or refusal callback missing"}
-    if case == "drag" and not any("drag lane_changed=true" in line for line in lines):
-        dispatched = any("command_dispatched=true" in line for line in lines)
-        offered = any(row[4] == "drag" for row in observed)
-        reason = ("Background posted no successful held-pointer movement" if dispatched else
-                  "the real planning or safety path did not dispatch the drag" if offered else
-                  "selection feedback was insufficient to script a safe drag")
-        return result | {"status": "BLOCKED", "reason": reason}
+        result["selection_trim_label_and_refusal_recovery"] = "VERIFIED"
+        drag = next((line for line in lines if line.startswith("PHASE03 drag lane_changed=")), "")
+        if ("lane_changed=false" in drag and not any(row[4] == "done" for row in observed)
+                and any(line.startswith("PHASE03 final case=editing terminal=stopped ") for line in lines)):
+            reason = ("Background dispatched the drag without completing held-pointer movement"
+                      if "command_dispatched=true" in drag else
+                      "the real planning or safety path did not dispatch the requested drag")
+            return result | {"status": "BLOCKED", "reason": reason}
+        if not ("lane_changed=true" in drag and len(observed) == 6 and observed[5][2] == "complete"
+                and observed[5][4] == "done" and sequences[5] > sequences[4]
+                and "PHASE03 completion marker=complete final_claim=1 accepted=1" in lines):
+            return result | {"status": "FAILED", "reason": "exact drag state and final frame were not both verified"}
     return result | {"status": "VERIFIED"}
 
 

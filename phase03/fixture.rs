@@ -13,15 +13,21 @@ const SELECT: i32 = 1;
 const TRIM: i32 = 2;
 const LOCKED: i32 = 3;
 const LABEL: i32 = 4;
-const INITIAL_LABEL: &str = "Label: ";
 
 #[derive(Clone, Copy, Default)]
 struct Timeline {
     selections: u32,
     trims: u32,
-    moved: bool,
-    held: bool,
+    offset: (i32, i32),
+    held: Option<(i32, i32)>,
     travelled: bool,
+}
+
+impl Timeline {
+    fn clip(self) -> RECT {
+        let (x, y) = self.offset;
+        RECT { left: 150 + x, top: 194 + y, right: if self.trims > 0 { 220 + x } else { 260 + x }, bottom: 222 + y }
+    }
 }
 
 thread_local! {
@@ -44,9 +50,10 @@ fn observe(hwnd: HWND, model: Timeline) {
     let label = field(hwnd, LABEL);
     let locked = field(hwnd, LOCKED);
     let length = if model.trims == 0 { 8 } else { 5 };
-    let lane = if model.moved { 2 } else { 1 };
-    let state = format!("selection={} trim={} length={length} lane={lane} label={label:?} locked={locked:?}",
-        model.selections, model.trims);
+    let lane = if model.offset.1 == 0 { 1 } else { 2 };
+    let clip = model.clip();
+    let state = format!("selection={} trim={} length={length} lane={lane} rect={},{},{},{} label={label:?} locked={locked:?}",
+        model.selections, model.trims, clip.left, clip.top, clip.right, clip.bottom);
     STATE.with(|previous| {
         if *previous.borrow() != state {
             println!("state {state}");
@@ -72,15 +79,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             let x = (lp.0 as u16 as i16) as i32;
             let y = ((lp.0 >> 16) as u16 as i16) as i32;
             if msg == WM_LBUTTONDOWN {
-                model.held = model.selections == 1 && (150..260).contains(&x) && (190..225).contains(&y);
+                let clip = model.clip();
+                model.held = (model.selections == 1 && (clip.left..clip.right).contains(&x)
+                    && (clip.top..clip.bottom).contains(&y)).then_some((x, y));
                 model.travelled = false;
-            } else if msg == WM_MOUSEMOVE && model.held && wp.0 & 1 != 0 && x > 270 {
+            } else if msg == WM_MOUSEMOVE && model.held.is_some() && wp.0 & 1 != 0 && x > 270 {
                 model.travelled = true;
             } else if msg == WM_LBUTTONUP {
-                if model.held && model.travelled && (360..510).contains(&x) && (230..275).contains(&y) {
-                    model.moved = true;
+                if let Some((from_x, from_y)) = model.held.take()
+                    && model.travelled && (360..510).contains(&x) && (230..275).contains(&y) {
+                    model.offset.0 += x - from_x;
+                    model.offset.1 += y - from_y;
                 }
-                model.held = false;
             }
         }
         WM_TIMER => {
@@ -92,10 +102,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             return LRESULT(0);
         }
         WM_PAINT => {
-            let marker = match (model.selections != 0, model.trims != 0, field(hwnd, LABEL) != INITIAL_LABEL) {
+            let marker = match (model.selections != 0, model.trims != 0, field(hwnd, LABEL) == "Label: Cut A") {
                 (false, _, _) => COLORREF(0x2525be),
                 (true, false, _) => COLORREF(0x28a528),
                 (true, true, false) => COLORREF(0xd03527),
+                (true, true, true) if model.offset == (208, 40) => COLORREF(0xba20c8),
                 (true, true, true) => COLORREF(0x20d9e4),
             };
             // SAFETY: paint on the fixture's client area, free each owned brush.
@@ -106,9 +117,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                     (RECT { left: 0, top: 0, right: 640, bottom: 340 }, COLORREF(0xf0f0f0)),
                     (RECT { left: 8, top: 8, right: 105, bottom: 320 }, marker),
                     (RECT { left: 130, top: 180, right: 600, bottom: 280 }, COLORREF(0x706050)),
-                    (RECT { left: if model.moved { 365 } else { 150 }, top: if model.moved { 236 } else { 194 },
-                            right: if model.moved { 465 } else if model.trims > 0 { 220 } else { 260 },
-                            bottom: if model.moved { 266 } else { 222 } }, COLORREF(0xe8ae62)),
+                    (model.clip(), COLORREF(0xe8ae62)),
                 ] {
                     let brush = CreateSolidBrush(color);
                     FillRect(dc, &rect, brush);
