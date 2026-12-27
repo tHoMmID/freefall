@@ -1,0 +1,84 @@
+name: Freefall Phase 04 Windows app
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorization:
+        description: Permit Phase 04 synthetic fixtures on the disposable runner only
+        required: true
+        type: choice
+        options:
+          - fixture-only
+
+permissions:
+  contents: read
+
+concurrency:
+  group: freefall-phase04-fixture
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: ${{ github.event.repository.private == false && github.ref == 'refs/heads/phase04-windows' && github.run_attempt == '1' && inputs.authorization == 'fixture-only' }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    env:
+      FREEFALL_PHASE04_TEST: ${{ inputs.authorization }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Offline app control checks
+        run: |
+          python -B -m unittest discover -s clients/windows/app -p test_control.py -v
+          exit $LASTEXITCODE
+      - name: Build pinned Rust client and synthetic fixture
+        timeout-minutes: 22
+        run: |
+          git merge-base --is-ancestor a77b9499a4286cd9ce2b0c9aadf0e7e2f35309ff HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected source ancestry' }
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add x86_64-pc-windows-msvc --toolchain 1.98.1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cargo = @('run','1.98.1','cargo')
+          $manifest = @('--locked','--manifest-path','clients/Cargo.toml','--target','x86_64-pc-windows-msvc')
+          rustup @cargo fetch @manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup @cargo build --offline @manifest -p freefall-windows --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup @cargo test --offline @manifest -p freefall-client-core -p freefall-windows --lib
+          exit $LASTEXITCODE
+      - name: Install the upstream hash-locked brain in the disposable runner environment
+        timeout-minutes: 5
+        run: |
+          python -I scripts/dmg_brain.py check-lock --target windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $venv = Join-Path $env:RUNNER_TEMP 'freefall-phase04'
+          python -I -m venv $venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $taskPython = Join-Path $venv 'Scripts/python.exe'
+          Get-ChildItem env: | Where-Object Name -like 'PIP_*' | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
+          $env:PIP_CONFIG_FILE = 'nul'
+          & $taskPython -I -m pip install --disable-pip-version-check --no-input --only-binary :all: --require-hashes --no-deps --index-url https://pypi.org/simple -r scripts/brain-lock-windows.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $taskPython -I -m pip install --disable-pip-version-check --no-build-isolation --no-deps --no-index .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $taskPython -I -m pip check
+          exit $LASTEXITCODE
+      - name: Test native approval, switching, Stop, and the scripted Drive refusal
+        timeout-minutes: 5
+        run: |
+          $env:FREEFALL_PHASE04_BIN = (Resolve-Path 'clients/target/x86_64-pc-windows-msvc/debug').Path
+          $taskPython = Join-Path $env:RUNNER_TEMP 'freefall-phase04/Scripts/python.exe'
+          & $taskPython -B clients/windows/app/test_hosted.py
+          exit $LASTEXITCODE

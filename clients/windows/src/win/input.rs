@@ -60,6 +60,16 @@ pub struct WinInput {
     /// When the last drive batch was a Start-key line (`keys::is_start_key`);
     /// any later batch that is not only pauses clears it.
     start_key_at: Option<Instant>,
+    /// Per-task permission owned by the Windows app. The terminal keeps its existing behavior.
+    task_guard: Option<TaskGuard>,
+}
+
+type TaskGuard = (isize, Box<dyn Fn() -> Result<(), String>>);
+
+impl WinInput {
+    pub fn for_window(hwnd: isize, guard: impl Fn() -> Result<(), String> + 'static) -> Self {
+        Self { task_guard: Some((hwnd, Box::new(guard))), ..Self::default() }
+    }
 }
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
@@ -692,6 +702,11 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
 
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
+        let task_guard = self.task_guard.as_ref();
+        if let Some((_, check)) = task_guard {
+            target.ok_or("bad_command: app Drive requires a bound target")?;
+            check()?;
+        }
         // Only the batch right after a Start-key line (a `wait` between them
         // aside) may see Start come forward while it types (public #3045).
         let after_start = self.start_key_at.is_some_and(|t| t.elapsed() <= START_KEY_FRESH);
@@ -714,15 +729,18 @@ impl WinInput {
             };
             let on_target = |x: f64, y: f64| {
                 // SAFETY: a plain query; the window is checked against the target.
-                owned_by(
-                    unsafe {
+                let window = unsafe {
                         WindowFromPoint(POINT {
                             x: x.floor() as i32,
                             y: y.floor() as i32,
                         })
-                    },
-                    target,
-                )
+                    };
+                owned_by(window, target) && task_guard.is_none_or(|(hwnd, _)| {
+                    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+                    // SAFETY: read-only query of the window at the input point.
+                    let root = unsafe { GetAncestor(window, GA_ROOT) };
+                    root.0 as isize == *hwnd
+                })
             };
             keys::require_on_target(
                 events,
@@ -749,7 +767,7 @@ impl WinInput {
         if after_start {
             watch = watch.after_start_key(&is_start);
         }
-        let driven = keys::drive(
+        let driven = keys::drive_checked(
             events,
             screen,
             &layout_fn(layout),
@@ -760,6 +778,7 @@ impl WinInput {
                 std::thread::sleep(Duration::from_millis(ms));
                 watch.check(held)
             },
+            &mut || task_guard.map_or(Ok(()), |(_, check)| check()),
         );
         self.held_layout.after_batch(&self.held, layout);
         driven?;

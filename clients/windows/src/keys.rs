@@ -455,6 +455,21 @@ pub fn drive(
     sleep: &mut dyn FnMut(u64),
     pause: &mut dyn FnMut(u64, &Held) -> Result<(), String>,
 ) -> Result<(), String> {
+    drive_checked(events, screen, layout, held, send, sleep, pause, &mut || Ok(()))
+}
+
+/// Recheck app permission before each OS batch. Stopping can still release held input.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive_checked(
+    events: &[PlannedEvent],
+    screen: VirtualScreen,
+    layout: &dyn Fn(char) -> Option<i16>,
+    held: &mut Held,
+    send: &mut dyn FnMut(&[Record]) -> usize,
+    sleep: &mut dyn FnMut(u64),
+    pause: &mut dyn FnMut(u64, &Held) -> Result<(), String>,
+    ready: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(), String> {
     let (paced, gaps) = pace_typing(events);
     let events = &paced[..];
     let per_event: Vec<Vec<Record>> = events
@@ -463,6 +478,12 @@ pub fn drive(
         .collect::<Result<_, _>>()?;
     let mut i = 0;
     while i < events.len() {
+        if let Err(error) = ready() {
+            let releases = release_records(held, screen, layout);
+            held.clear();
+            if !releases.is_empty() { send(&releases); }
+            return Err(error);
+        }
         if let PlannedEvent::Sleep { ms } = events[i] {
             if !gaps[i] {
                 sleep(ms);

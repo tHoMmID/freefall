@@ -994,6 +994,18 @@ impl<T: Transport> Client<T> {
                 NackScope::Escape
             }
         };
+        self.interrupt_input(scope)?;
+        Ok(d)
+    }
+
+    /// The app's Stop button or loss of task permission. This session cannot resume.
+    pub fn stop(&mut self) -> Result<(), String> {
+        if self.stopped { return Ok(()); }
+        self.stopped = true;
+        self.interrupt_input(NackScope::Permission)
+    }
+
+    fn interrupt_input(&mut self, scope: NackScope) -> Result<(), String> {
         let released = self.release_input();
         self.wake = None;
         let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
@@ -1011,8 +1023,7 @@ impl<T: Transport> Client<T> {
             released,
         };
         self.send(ev::INPUT_NACK, &nack)?;
-        self.send_results()?;
-        Ok(d)
+        self.send_results()
     }
 
     /// `client.state` with the pointer and held keys. `frontmost` is the

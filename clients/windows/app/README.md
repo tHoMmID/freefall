@@ -1,0 +1,9 @@
+# Freefall Windows command prototype
+
+The app has a command window, a notification-area icon, and a separate worker process for each task. Choose a target, bring it forward, and confirm the executable and process. Enter one task and select Start. The worker shows the task and local provider in a native Yes/No dialog with No as the default. Bring the same approved window forward after choosing Yes. Stop, focus loss, or double-Esc ends the task. A target change requires stopping and confirming the new app, followed by approval for its next task.
+
+The Rust worker starts and authenticates its own local brain. It captures only the selected process's windows, requires the selected window for input, and leaves action-specific confirmations denied in this prototype. The selected process creation time is checked alongside the window handle and PID. Screen and input safeguards remain in the upstream client. The brain launcher uses a local Ollama endpoint, no microphone, and no external connections. The scripted provider is confined to the hosted fixture check and remains ineligible for Drive input.
+
+This development build uses Python 3.13 with Tk, the pinned Windows dependency lock, and a locally available Ollama vision model. Start the source app with `python -B app.py --worker PATH_TO_FREEFALL_TASK_EXE --model LOCAL_MODEL` from this directory after building the worker and installing the pinned brain in an isolated Python environment. This branch does not include a Windows installer or a downloaded model. Follow the published test report before running it against a real workspace.
+
+The per-task consent lifecycle draws on the Windows proposal in [Freefall PR #2736](https://github.com/walidboulanouar/freefall/pull/2736). This app uses native controls and the upstream Rust/Python process and protocol architecture.
