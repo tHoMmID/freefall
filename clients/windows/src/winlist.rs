@@ -436,7 +436,7 @@ pub fn find_target(
     name: &str,
     image: &dyn Fn(u32) -> Option<String>,
 ) -> Result<TargetBinding, String> {
-    if let Some(refused) = refusal(name) {
+    if let Some(refused) = private_target_refusal(name) {
         return Err(refused);
     }
     windows
@@ -473,7 +473,7 @@ const TERMINAL: &str = "WindowsTerminal";
 
 /// Names Private mode never binds, whatever is on screen: each one draws
 /// windows that belong to other programs.
-fn refusal(name: &str) -> Option<String> {
+pub fn private_target_refusal(name: &str) -> Option<String> {
     // Windows Terminal holds many tabs, each running its own program, so
     // binding it could show or type into the wrong tab (public #919).
     if exe_matches(name, TERMINAL) {
@@ -516,7 +516,7 @@ pub fn find_target_in(
     image: &dyn Fn(u32) -> Option<String>,
     title: &dyn Fn(isize) -> String,
 ) -> Result<TargetBinding, String> {
-    if let Some(refused) = refusal(name) {
+    if let Some(refused) = private_target_refusal(name) {
         return Err(refused);
     }
     find_target(&window_infos(raws, start_time), name, image).map_err(|missing| {

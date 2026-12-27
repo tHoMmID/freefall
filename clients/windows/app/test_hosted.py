@@ -170,6 +170,23 @@ class Hosted(unittest.TestCase):
         self.assertTrue(events.empty())
         self.assert_blank_fixture(self.a)
 
+    def test_unapproved_foreground_is_never_used(self):
+        two = self.spawn("freefall-fixture.exe")
+        b = self.win.resolve(self.window(two.pid, "FreefallFixture"))
+        self.focus(b.window)
+        if self.win.foreground() != b.window:
+            self.skipTest("Windows declined to foreground the second fixture")
+        child = self.worker(self.a)
+        events = self.output(child)
+        self.respond(child, True)
+        self.wait_for(events, "FOCUS ")
+        self.assertEqual(self.win.foreground(), b.window)
+        end = self.wait_for(events, "ERROR The approved window did not come to the foreground", seconds=16)
+        self.assertIn("approved window", end)
+        self.assertNotEqual(child.wait(timeout=5), 0)
+        self.assert_blank_fixture(self.a)
+        self.assert_blank_fixture(b)
+
     def test_command_window_controls_and_tray(self):
         root = tk.Tk()
         app = App(root, self.bin / "freefall-task.exe", "fixture-only")

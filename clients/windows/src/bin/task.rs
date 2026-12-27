@@ -132,6 +132,10 @@ mod windows_task {
         }
         let image = win::probe::image_path(target.pid).ok_or("Cannot identify the selected app")?;
         let app = Path::new(&image).file_name().and_then(|s| s.to_str()).ok_or("Cannot identify the app name")?;
+        if let Some(why) = freefall_windows::winlist::private_target_refusal(app) { return Err(why); }
+        if !win::probe::windows().iter().any(|(hwnd, window)| *hwnd == handle && window.owner == target && window.on_screen) {
+            return Err("The selected window is unavailable for Private capture".into());
+        }
         if scripted && !app.eq_ignore_ascii_case("freefall-fixture.exe") { return Err("Only the test fixture is authorized".into()); }
 
         let cancelled = Arc::new(AtomicBool::new(false));

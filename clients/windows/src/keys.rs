@@ -1195,6 +1195,30 @@ mod tests {
     }
 
     #[test]
+    fn revoked_app_permission_releases_the_held_key_without_posting_the_next_key() {
+        use std::cell::Cell;
+
+        let current = Cell::new(true);
+        let mut held = Held::default();
+        let mut out = Vec::new();
+        let events = [
+            PlannedEvent::KeyDown { key: "a".into() },
+            PlannedEvent::Sleep { ms: 5 },
+            PlannedEvent::KeyDown { key: "b".into() },
+        ];
+        let error = drive_checked(&events, [0, 0, 640, 480], &|_| None, &mut held,
+            &mut |batch| { out.extend_from_slice(batch); batch.len() },
+            &mut |_| current.set(false), &mut |_, _| Ok(()),
+            &mut || if current.get() { Ok(()) } else { Err("permission ended".into()) })
+            .unwrap_err();
+        assert_eq!(error, "permission ended");
+        assert!(held.is_empty());
+        assert_eq!(out.len(), 2);
+        assert!(matches!(out[0], Record::Key { vk: 0x41, flags: 0, .. }));
+        assert!(matches!(out[1], Record::Key { vk: 0x41, flags: 2, .. }));
+    }
+
+    #[test]
     fn a_stop_mid_line_ends_typing_within_one_pause_and_releases_held_keys() {
         // #939 review: Esc twice, a takeover or the brain's stop must not
         // wait for the whole line.
